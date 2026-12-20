@@ -1,9 +1,13 @@
+import os
 import sqlite3
 from models import Obstacle, Explosive
 
 
 class DatabaseManager:
-    def __init__(self, db_name="raid_calculator.db"):
+    def __init__(self, db_name=None):
+        if db_name is None:
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            db_name = os.path.join(base_dir, "raid_calculator.db")
         self.db_name = db_name
         self.init_database()
 

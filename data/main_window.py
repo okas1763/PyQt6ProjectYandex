@@ -1,6 +1,5 @@
-import sys
-
 from PyQt6 import QtWidgets, QtGui
+from exporter import export_results_to_file, format_results_text
 from obstacle_widget import ObstacleWidget
 
 
@@ -11,6 +10,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.db = db
         self.show_results_callback = show_results_callback
         self.show_about_callback = show_about_callback
+        self.last_results = None
 
         self.obstacles = self.db.get_all_obstacles()
         self.explosives = self.db.get_all_explosives()
@@ -24,17 +24,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setObjectName("main_window")
         self.resize(900, 700)
 
-        # центральный виджет
         self.central_widget = QtWidgets.QWidget()
         self.setCentralWidget(self.central_widget)
 
-        # главный layout
         self.main_layout = QtWidgets.QHBoxLayout(self.central_widget)
 
-        # левая часть - настройки
         self.setup_left_side()
-
-        # правая часть - результаты
         self.setup_right_side()
 
     def setup_left_side(self):
@@ -42,17 +37,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.left_side = QtWidgets.QWidget()
         self.left_layout = QtWidgets.QVBoxLayout(self.left_side)
 
-        # группа препятствий с прокруткой
         self.obstacles_group = QtWidgets.QGroupBox("Препятствия")
         self.obstacles_layout = QtWidgets.QVBoxLayout(self.obstacles_group)
 
-        # табло для препятствий
         self.obstacles_scroll = QtWidgets.QScrollArea()
         self.obstacles_scroll.setWidgetResizable(True)
         self.obstacles_scroll_content = QtWidgets.QWidget()
         self.obstacles_scroll_layout = QtWidgets.QVBoxLayout(self.obstacles_scroll_content)
 
-        # добавляем виджеты препятствий
         self.obstacle_widgets = []
         for obstacle in self.obstacles:
             obstacle_widget = ObstacleWidget(obstacle)
@@ -64,10 +56,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.obstacles_layout.addWidget(self.obstacles_scroll)
         self.left_layout.addWidget(self.obstacles_group)
 
-        # группа взрывчатки
         self.setup_explosives_group()
-
-        # кннопки
         self.setup_buttons()
 
         self.main_layout.addWidget(self.left_side)
@@ -107,12 +96,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.right_side = QtWidgets.QWidget()
         self.right_layout = QtWidgets.QVBoxLayout(self.right_side)
 
-        # текстовое поле для результатов
         self.result_text = QtWidgets.QPlainTextEdit()
         self.result_text.setObjectName("result_text")
         self.result_text.setReadOnly(True)
 
-        # шрифт с фикс шириной
         font = QtGui.QFont("Courier New", 10)
         self.result_text.setFont(font)
 
@@ -123,10 +110,10 @@ class MainWindow(QtWidgets.QMainWindow):
         """Настройка меню"""
         menubar = self.menuBar()
 
-        # Меню Файл
         file_menu = menubar.addMenu("Файл")
 
         export_action = QtGui.QAction("Экспорт результатов...", self)
+        export_action.setShortcut(QtGui.QKeySequence.StandardKey.Save)
         export_action.triggered.connect(self.export_results)
         file_menu.addAction(export_action)
 
@@ -135,6 +122,11 @@ class MainWindow(QtWidgets.QMainWindow):
         exit_action = QtGui.QAction("Выход", self)
         exit_action.triggered.connect(self.close)
         file_menu.addAction(exit_action)
+
+        help_menu = menubar.addMenu("Справка")
+        about_action = QtGui.QAction("О программе", self)
+        about_action.triggered.connect(self.show_about_callback)
+        help_menu.addAction(about_action)
 
     def show_start_message(self):
         """Показать стартовое сообщение"""
@@ -154,9 +146,7 @@ class MainWindow(QtWidgets.QMainWindow):
 ВЗРЫВЧАТКА:
 - Выберите один или несколько типов
 
-Результаты расчета появятся здесь.
-
-Удачи в рейде! 🎯"""
+Результаты расчета появятся здесь."""
         self.result_text.setPlainText(message)
 
     def get_selected_obstacles(self):
@@ -178,12 +168,14 @@ class MainWindow(QtWidgets.QMainWindow):
         return selected
 
     def calculate(self):
-        """выполнить расчет"""
+        """Выполнить расчет и обновить правую панель результатов"""
         try:
             selected_obstacles = self.get_selected_obstacles()
             selected_explosives = self.get_selected_explosives()
 
             results = self.calculator.calculate_raid(selected_obstacles, selected_explosives)
+            self.last_results = results
+            self.result_text.setPlainText(format_results_text(results))
             self.show_results_callback(results)
 
         except ValueError as e:
@@ -199,18 +191,33 @@ class MainWindow(QtWidgets.QMainWindow):
         for checkbox in self.explosive_checkboxes.values():
             checkbox.setChecked(False)
 
+        self.last_results = None
         self.show_start_message()
 
     def export_results(self):
-        """Экспорт результатов в файл"""
-        filename, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Экспорт результатов", "", "Text Files (*.txt);;CSV Files (*.csv)"
+        """Экспорт результатов расчёта в файл (.txt или .csv)"""
+        if not self.last_results:
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Нет результатов",
+                "Сначала выполните расчёт рейда, прежде чем экспортировать результаты.",
+            )
+            return
+
+        filename, selected_filter = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            "Экспорт результатов",
+            "raid_results.txt",
+            "Text Files (*.txt);;CSV Files (*.csv)",
         )
 
         if filename:
             try:
-                with open(filename, 'w', encoding='utf-8') as f:
-                    f.write(self.result_text.toPlainText())
-                QtWidgets.QMessageBox.information(self, "Успех", "Результаты успешно экспортированы")
+                saved_path = export_results_to_file(self.last_results, filename, selected_filter)
+                QtWidgets.QMessageBox.information(
+                    self,
+                    "Успех",
+                    f"Результаты успешно экспортированы:\n{saved_path}",
+                )
             except Exception as e:
                 QtWidgets.QMessageBox.critical(self, "Ошибка", f"Не удалось экспортировать: {str(e)}")
